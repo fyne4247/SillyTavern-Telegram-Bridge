@@ -21,7 +21,17 @@ on:
         required: true
         type: string
 
-permissions: {}
+permissions:
+  contents: read
+
+concurrency:
+  # A skipped run for a fork event or a non-default dispatch ref must not replace a queued review.
+  group: claude-pr-workflow-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || inputs.pull_request }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   review:

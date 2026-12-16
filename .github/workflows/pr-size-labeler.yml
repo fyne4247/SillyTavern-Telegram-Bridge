@@ -2,8 +2,8 @@ name: PR size labeler
 
 # Advisory PR metadata: keeps one canonical `size:*` label on each pull request.
 # It is outside the protected `test` aggregate and never blocks a merge.
-# This is the only workflow that uses `pull_request_target`, because labelling a
-# fork pull request needs a write-scoped token. It deliberately never checks out
+# This uses `pull_request_target` because labelling a fork pull request needs a
+# write-scoped token. It deliberately never checks out
 # pull-request code: the classifier is fetched from the trusted base revision
 # (`github.sha` on this event) with `gh api`. See .github/workflows/README.md.
 
