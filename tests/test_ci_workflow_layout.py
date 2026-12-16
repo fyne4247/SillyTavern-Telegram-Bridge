@@ -125,7 +125,7 @@ def test_claude_reviewer_reads_a_committed_diff_with_tools_disabled_and_posts_on
     assert '< "$work/diff.json"' in model["run"]
 
     script = prepare["run"]
-    assert '/compare/{base}...{head}' in script
+    assert "/compare/{base}...{head}" in script
     assert 'pull["head"]["sha"] != head' in script
     assert 'review["commit_id"] == head' in script
     assert '"github-actions[bot]"' in script
