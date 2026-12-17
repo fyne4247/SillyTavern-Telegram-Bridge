@@ -11,6 +11,7 @@ tests and the size ratchet.
 | `ci.yml` | `pull_request`; `push` to `main` | `python-test-shards`, `python-tests`, `miniapp-smoke`, `secret-scan`, `dependency-audit`, `static-analysis`, `test` | Yes: the `test` aggregate is the branch-protected check |
 | `pr-title.yml` | `pull_request` lifecycle | `pr-title` | No, advisory |
 | `pr-size-labeler.yml` | `pull_request_target` lifecycle | `size-label` | No, advisory |
+| `claude-pr-review.yml` | same-repository `pull_request_target`; maintainer dispatch on the default branch | `review` | No, advisory |
 | `scheduled-audit.yml` | weekly schedule; manual dispatch | `advisory-audit` | No, advisory |
 | `python314-compatibility.yml` | Python 3.14 migration file changes; manual dispatch | `voice-enabled-native-preflight`, `full-regression`, `resource-owner-trace`, `native-debugger` | Official CTranslate2 4.8.3 promotion gates (strict failing checks); combined native imports and full regression inherit developer mode and ResourceWarning errors; optional targeted trace and historical debugger are manual-only and never count as the full-suite gate |
 | `python314-candidate-pr500.yml` | PR500-only pull-request updates from its trusted migration branch | `candidate-validation` | Strict historical 4.8.2 candidate evidence only: exact PR head/base and pinned unreleased wheel; native exit, full regression, security coverage and freshness must pass; official 4.8.3 published-wheel promotion remains separate |
@@ -176,12 +177,16 @@ checks independently produces both results and removes their serial runtime from
 the critical path. Reusing the protected `test` name for the aggregate ensures
 that splitting the jobs does not make browser checks optional for merging.
 
-Advisory workflows report without gating: `pr-title.yml` and
-`pr-size-labeler.yml` stay outside the protected `test` aggregate, and
-`scheduled-audit.yml` fails only its own scheduled run when a finding cannot be
-recorded. `pr-size-labeler.yml` is the only `pull_request_target` workflow,
-because labelling a fork pull request needs a write-scoped token; it never checks
-out pull-request code and fetches its classifier from the trusted base revision.
+Advisory workflows report outside the protected `test` aggregate.
+`scheduled-audit.yml` fails its own run when a finding cannot be recorded.
+The privileged `pull_request_target` workflows are `pr-size-labeler.yml` and
+`claude-pr-review.yml`. The size labeler fetches its classifier from the trusted
+base revision and never checks out pull-request code. The Claude reviewer reads
+an immutable text diff through the GitHub API and passes it to a tool-disabled
+Claude CLI as data. It runs automatically for non-draft same-repository pull
+requests. Fork reviews require a maintainer to dispatch from the default branch
+with the full current head SHA. Reviews are comment-only and serialized per pull
+request, with a posted review suppressing another review of the same head.
 
 | Bespoke gate | Protected invariant | Origin | Retirement condition |
 | --- | --- | --- | --- |
@@ -190,6 +195,7 @@ out pull-request code and fetches its classifier from the trusted base revision.
 | Module-size ratchet base | The ratchet compares with a revision the change was reviewed against that also carries `tools/module_size_baseline.json`, so a cap can only shrink relative to a comparable tree | 2026-10-07 workflow audit; reproduced from a push whose pre-push revision predated the baseline file | Retire only when every comparison revision is guaranteed to carry the baseline file, or the tool resolves the reviewed base itself |
 | Advisory `pr-title` | Pull-request titles keep the `type(scope): subject` convention that squash subjects and release grouping rely on | 2026-10-07 workflow audit; `tools/check_pr_title.py` | Promote to a required check by removing `continue-on-error`, or retire if the project adopts a different title policy |
 | Advisory `size-label` | Every pull request carries exactly one canonical `size:*` label for review planning | 2026-10-07 workflow audit; `tools/pr_size_label.py` | Retire if review planning stops using size labels |
+| Advisory Claude `review` | Automated comments describe an exact head commit without executing pull-request code | Text-diff review workflow in PR #1 | Retire if an equivalent advisory reviewer can review immutable diffs without running pull-request code |
 | Advisory `advisory-audit` | New advisories, leak-shaped changes and cap violations in unchanged `main` surface in one labelled issue between dependency updates | 2026-10-07 workflow audit; weekly re-audit | Retire only when an equivalent periodic re-audit exists, or dependency updates and scans become continuous |
 
 The 2026-10-07 audit is

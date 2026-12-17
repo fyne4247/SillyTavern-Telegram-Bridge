@@ -22,7 +22,7 @@ TOOLS = ROOT / "tools"
 # The protected aggregate and the independent jobs it must wait for.
 AGGREGATE = "test"
 REQUIRED_JOBS = ("python-tests", "miniapp-smoke", "secret-scan", "dependency-audit", "static-analysis")
-ADVISORY_JOBS = ("pr-title", "size-label", "advisory-audit")
+ADVISORY_JOBS = ("pr-title", "size-label", "advisory-audit", "review")
 
 
 def triggers(document: dict) -> dict:
@@ -85,13 +85,90 @@ def test_required_gate_workflow_reports_on_every_pull_request_without_path_filte
 
 
 def test_privileged_pull_request_target_workflows_never_checkout_pull_request_code():
-    privileged = [
-        name for name, document in workflow_documents().items() if "pull_request_target" in triggers(document)
-    ]
-    assert privileged, "the size labeler is expected to be the privileged PR metadata workflow"
-    for name in privileged:
+    expected = {"pr-size-labeler.yml": "size-label", "claude-pr-review.yml": "review"}
+    privileged = {
+        name: document for name, document in workflow_documents().items() if "pull_request_target" in triggers(document)
+    }
+    assert privileged.keys() == expected.keys()
+    for name, document in privileged.items():
         assert "actions/checkout" not in workflow_text(name), name
-        assert "tools/pr_size_label.py" in workflow_text(name), name
+        assert document["jobs"].keys() == {expected[name]}, name
+        job = document["jobs"][expected[name]]
+        assert "uses" not in job, name
+        assert all("run" in step and "uses" not in step for step in job["steps"]), name
+
+    fetch = privileged["pr-size-labeler.yml"]["jobs"]["size-label"]["steps"][0]
+    assert fetch["env"]["WORKFLOW_SHA"] == "${{ github.sha }}"
+    assert "tools/pr_size_label.py?ref=${WORKFLOW_SHA}" in fetch["run"]
+
+
+def test_claude_reviewer_reads_a_committed_diff_with_tools_disabled_and_posts_only_comments():
+    document = workflow_documents()["claude-pr-review.yml"]
+    assert document["permissions"] == {"contents": "read"}
+    job = document["jobs"]["review"]
+    pr_number = "${{ github.event.pull_request.number || inputs.pull_request }}"
+    assert document["concurrency"] == {
+        "group": "claude-pr-workflow-${{ github.event_name }}-${{ github.ref }}-" + pr_number,
+        "cancel-in-progress": False,
+    }
+    assert job["concurrency"] == {"group": "claude-pr-review-" + pr_number, "cancel-in-progress": False}
+    assert job["permissions"] == {"contents": "read", "pull-requests": "write"}
+    prepare, install, model, publish = job["steps"]
+    assert all(step["if"] == "steps.prepare.outputs.ready == 'true'" for step in (install, model, publish))
+
+    assert model["env"] == {"CLAUDE_CODE_OAUTH_TOKEN": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"}
+    assert "env -i" in model["run"]
+    assert '--tools ""' in model["run"]
+    assert "--strict-mcp-config" in model["run"]
+    assert '"disableAllHooks":true' in model["run"]
+    assert "untrusted data" in model["run"]
+    assert '< "$work/diff.json"' in model["run"]
+
+    script = prepare["run"]
+    assert "/compare/{base}...{head}" in script
+    assert 'pull["head"]["sha"] != head' in script
+    assert 'review["commit_id"] == head' in script
+    assert '"github-actions[bot]"' in script
+    assert '"commit_id": head' in script
+    assert '"event": "COMMENT"' in script
+    assert "collaborators/{sender}/permission" in script
+    assert 'permission not in {"admin", "maintain", "write"}' in script
+
+
+@pytest.mark.parametrize(
+    ("event_name", "draft", "head_repo", "ref", "expected"),
+    [
+        ("pull_request_target", False, 45, "refs/heads/main", True),
+        ("pull_request_target", True, 45, "refs/heads/main", False),
+        ("pull_request_target", False, 46, "refs/heads/main", False),
+        ("workflow_dispatch", False, 46, "refs/heads/main", True),
+        ("workflow_dispatch", False, 46, "refs/heads/untrusted", False),
+        ("pull_request", False, 45, "refs/heads/main", False),
+    ],
+)
+def test_claude_review_uses_trusted_event_and_workflow_sources(event_name, draft, head_repo, ref, expected):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("workflow boolean predicate replay requires Node")
+    condition = workflow_documents()["claude-pr-review.yml"]["jobs"]["review"]["if"]
+    github = {
+        "event_name": event_name,
+        "ref": ref,
+        "event": {
+            "repository": {"id": 45, "default_branch": "main"},
+            "pull_request": {"draft": draft, "head": {"repo": {"id": head_repo}}},
+        },
+    }
+    program = (
+        "const vm = require('node:vm');"
+        "const [condition, github] = JSON.parse(process.argv[1]);"
+        "const format = (template, value) => template.replace('{0}', value);"
+        "console.log(JSON.stringify(vm.runInNewContext(condition, {github, format}, {timeout:1000})));"
+    )
+    replay = subprocess.run(
+        [node, "-e", program, json.dumps([condition, github])], check=True, capture_output=True, text=True, timeout=10
+    )
+    assert json.loads(replay.stdout) is expected
 
 
 def test_pr_size_labeler_can_write_labels_on_pull_requests():
@@ -256,7 +333,7 @@ def test_advisory_workflows_are_not_part_of_the_protected_gate():
     aggregate_needs = set(workflow_jobs()[AGGREGATE][1]["needs"])
     for job in ADVISORY_JOBS:
         assert job not in aggregate_needs, job
-    for name in ("pr-title.yml", "pr-size-labeler.yml", "scheduled-audit.yml"):
+    for name in ("pr-title.yml", "pr-size-labeler.yml", "scheduled-audit.yml", "claude-pr-review.yml"):
         assert name in workflow_documents(), name
 
 
