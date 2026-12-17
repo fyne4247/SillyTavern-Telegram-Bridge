@@ -162,7 +162,9 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, webkit]
-    runs-on: ubuntu-latest
+    # setup-python supplies the host runner's CPython build to the Noble (24.04) container
+    # below, so the host release must match or Python cannot load its ssl module.
+    runs-on: ubuntu-24.04
     # Official Playwright 1.64.0 Noble image, pinned to its OCI index digest.
     # Browser binaries and WebKit/Chromium OS libraries are baked into the image.
     # Avoid long, unreliable Azure apt downloads from playwright install --with-deps.
