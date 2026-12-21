@@ -85,7 +85,7 @@ def test_required_gate_workflow_reports_on_every_pull_request_without_path_filte
 
 
 def test_privileged_pull_request_target_workflows_never_checkout_pull_request_code():
-    expected = {"pr-size-labeler.yml": "size-label", "claude-pr-review.yml": "review"}
+    expected = {"pr-size-labeler.yml": "size-label"}
     privileged = {
         name: document for name, document in workflow_documents().items() if "pull_request_target" in triggers(document)
     }
@@ -104,8 +104,14 @@ def test_privileged_pull_request_target_workflows_never_checkout_pull_request_co
 
 def test_claude_reviewer_reads_a_committed_diff_with_tools_disabled_and_posts_only_comments():
     document = workflow_documents()["claude-pr-review.yml"]
+    assert set(triggers(document)) == {"pull_request", "workflow_dispatch"}
+    assert set(triggers(document)["pull_request"]["types"]) == {"opened", "synchronize", "ready_for_review", "reopened"}
+    assert "actions/checkout" not in workflow_text("claude-pr-review.yml")
     assert document["permissions"] == {"contents": "read"}
+    assert document["jobs"].keys() == {"review"}
     job = document["jobs"]["review"]
+    assert "uses" not in job
+    assert all("run" in step and "uses" not in step for step in job["steps"])
     pr_number = "${{ github.event.pull_request.number || inputs.pull_request }}"
     assert document["concurrency"] == {
         "group": "claude-pr-workflow-${{ github.event_name }}-${{ github.ref }}-" + pr_number,
@@ -116,13 +122,18 @@ def test_claude_reviewer_reads_a_committed_diff_with_tools_disabled_and_posts_on
     prepare, install, model, publish = job["steps"]
     assert all(step["if"] == "steps.prepare.outputs.ready == 'true'" for step in (install, model, publish))
 
-    assert model["env"] == {"CLAUDE_CODE_OAUTH_TOKEN": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"}
+    assert prepare["env"] == publish["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert model["env"] == {
+        "CLAUDE_CODE_OAUTH_TOKEN": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
+        "BATCHES": "${{ steps.prepare.outputs.batches }}",
+    }
     assert "env -i" in model["run"]
     assert '--tools ""' in model["run"]
     assert "--strict-mcp-config" in model["run"]
     assert '"disableAllHooks":true' in model["run"]
     assert "untrusted data" in model["run"]
     assert '< "$work/diff.json"' in model["run"]
+    assert '--json-schema "$schema"' in model["run"]
 
     script = prepare["run"]
     assert "/compare/{base}...{head}" in script
@@ -133,30 +144,37 @@ def test_claude_reviewer_reads_a_committed_diff_with_tools_disabled_and_posts_on
     assert '"event": "COMMENT"' in script
     assert "collaborators/{sender}/permission" in script
     assert 'permission not in {"admin", "maintain", "write"}' in script
+    assert 'head_repo["id"] != pull["base"]["repo"]["id"]' in script
+    assert 'response.get("structured_output")' in script
 
 
 @pytest.mark.parametrize(
-    ("event_name", "draft", "head_repo", "ref", "expected"),
+    ("event_name", "draft", "head_repo", "ref", "actor", "author", "expected"),
     [
-        ("pull_request_target", False, 45, "refs/heads/main", True),
-        ("pull_request_target", True, 45, "refs/heads/main", False),
-        ("pull_request_target", False, 46, "refs/heads/main", False),
-        ("workflow_dispatch", False, 46, "refs/heads/main", True),
-        ("workflow_dispatch", False, 46, "refs/heads/untrusted", False),
-        ("pull_request", False, 45, "refs/heads/main", False),
+        ("pull_request", False, 45, "refs/pull/1/merge", "member", "member", True),
+        ("pull_request", True, 45, "refs/pull/1/merge", "member", "member", False),
+        ("pull_request", False, 46, "refs/pull/1/merge", "member", "fork-author", False),
+        ("pull_request", False, 45, "refs/pull/1/merge", "dependabot[bot]", "member", False),
+        ("pull_request", False, 45, "refs/pull/1/merge", "member", "dependabot[bot]", False),
+        ("pull_request_target", False, 45, "refs/heads/main", "member", "member", False),
+        ("workflow_dispatch", False, 46, "refs/heads/main", "member", "fork-author", True),
+        ("workflow_dispatch", False, 46, "refs/heads/untrusted", "member", "fork-author", False),
     ],
 )
-def test_claude_review_uses_trusted_event_and_workflow_sources(event_name, draft, head_repo, ref, expected):
+def test_claude_review_uses_trusted_event_and_workflow_sources(
+    event_name, draft, head_repo, ref, actor, author, expected
+):
     node = shutil.which("node")
     if node is None:
         pytest.skip("workflow boolean predicate replay requires Node")
     condition = workflow_documents()["claude-pr-review.yml"]["jobs"]["review"]["if"]
     github = {
         "event_name": event_name,
+        "actor": actor,
         "ref": ref,
         "event": {
             "repository": {"id": 45, "default_branch": "main"},
-            "pull_request": {"draft": draft, "head": {"repo": {"id": head_repo}}},
+            "pull_request": {"draft": draft, "head": {"repo": {"id": head_repo}}, "user": {"login": author}},
         },
     }
     program = (
