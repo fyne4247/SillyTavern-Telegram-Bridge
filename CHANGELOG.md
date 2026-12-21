@@ -8,6 +8,14 @@ The complete previous changelog is preserved byte-for-byte in [CHANGELOG-legacy.
 
 ## [Unreleased]
 
+### Dependency security
+
+- Update filelock from 3.32.6 to 4.3.3, pypdf from 6.21.2 to 6.21.4 and, for development only, msgpack from 1.2.2 to 1.2.4 across the Python 3.11/3.14 locks and migration constraints. Update the DOM test toolchain's undici from 8.11.2 to 8.14.1. This addresses the reported advisories; every other resolved package version is unchanged.
+
+### Continuous integration
+
+- Run the Mini App browser jobs on Ubuntu 24.04 to match their Playwright container. The Ubuntu 26.04 host supplied a Python build whose ssl module could not load inside it.
+
 ## [0.3.033] - 2026-10-23
 
 ### Hindsight recall startup
