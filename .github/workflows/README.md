@@ -11,7 +11,7 @@ tests and the size ratchet.
 | `ci.yml` | `pull_request`; `push` to `main` | `python-test-shards`, `python-tests`, `miniapp-smoke`, `secret-scan`, `dependency-audit`, `static-analysis`, `test` | Yes: the `test` aggregate is the branch-protected check |
 | `pr-title.yml` | `pull_request` lifecycle | `pr-title` | No, advisory |
 | `pr-size-labeler.yml` | `pull_request_target` lifecycle | `size-label` | No, advisory |
-| `claude-pr-review.yml` | same-repository `pull_request_target`; maintainer dispatch on the default branch | `review` | No, advisory |
+| `claude-pr-review.yml` | non-draft, same-repository `pull_request` or maintainer dispatch on the default branch | `review` | No, advisory |
 | `scheduled-audit.yml` | weekly schedule; manual dispatch | `advisory-audit` | No, advisory |
 | `python314-compatibility.yml` | Python 3.14 migration file changes; manual dispatch | `voice-enabled-native-preflight`, `full-regression`, `resource-owner-trace`, `native-debugger` | Official CTranslate2 4.8.3 promotion gates (strict failing checks); combined native imports and full regression inherit developer mode and ResourceWarning errors; optional targeted trace and historical debugger are manual-only and never count as the full-suite gate |
 | `python314-candidate-pr500.yml` | PR500-only pull-request updates from its trusted migration branch | `candidate-validation` | Strict historical 4.8.2 candidate evidence only: exact PR head/base and pinned unreleased wheel; native exit, full regression, security coverage and freshness must pass; official 4.8.3 published-wheel promotion remains separate |
@@ -179,14 +179,17 @@ that splitting the jobs does not make browser checks optional for merging.
 
 Advisory workflows report outside the protected `test` aggregate.
 `scheduled-audit.yml` fails its own run when a finding cannot be recorded.
-The privileged `pull_request_target` workflows are `pr-size-labeler.yml` and
-`claude-pr-review.yml`. The size labeler fetches its classifier from the trusted
-base revision and never checks out pull-request code. The Claude reviewer reads
-an immutable text diff through the GitHub API and passes it to a tool-disabled
-Claude CLI as data. It runs automatically for non-draft same-repository pull
-requests. Fork reviews require a maintainer to dispatch from the default branch
-with the full current head SHA. Reviews are comment-only and serialized per pull
-request, with a posted review suppressing another review of the same head.
+Only `pr-size-labeler.yml` uses the privileged `pull_request_target` event.
+It fetches its classifier from the trusted base revision and never checks out
+pull-request code.
+
+The Claude reviewer runs automatically on non-draft `pull_request` events from
+the same repository. Forks and Dependabot require a maintainer to dispatch from
+the default branch with the full current head SHA. The reviewer reads an immutable
+diff through the GitHub API without checking out the pull request. It lists skipped
+binary images and sends text to the tool-disabled Claude CLI in batches up to
+96 KiB. Each batch must pass validation before the workflow posts one comment-only
+review. Reviews run serially per pull request and skip an already reviewed head.
 
 | Bespoke gate | Protected invariant | Origin | Retirement condition |
 | --- | --- | --- | --- |
